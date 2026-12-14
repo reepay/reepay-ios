@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -143,6 +144,70 @@ class ReleaseValidationTests(unittest.TestCase):
         shutil.rmtree(framework / "_CodeSignature")
         with self.assertRaisesRegex(ValueError, "missing resource seal"):
             release.verify_signature(framework)
+
+
+class ReleaseCandidateTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.git("init", "-b", "base")
+        self.git("config", "user.name", "Release test")
+        self.git("config", "user.email", "release@example.invalid")
+        (self.root / "ReepayCheckoutSheet").mkdir()
+        self.artifact = self.root / "ReepayCheckoutSheet/artifact"
+        self.artifact.write_text("original")
+        self.commit("initial")
+        self.stale_base = self.git("rev-parse", "HEAD").strip()
+        self.artifact.write_text("current")
+        self.commit("advance base")
+        self.git("checkout", "-b", "candidate")
+        workflow = (SOURCE / ".github/workflows/validate-release.yml").read_text()
+        step = workflow.split("      - name: Detect release candidates\n", 1)[1]
+        self.script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("      - name:", 1)[0])
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.root, text=True,
+                                       stderr=subprocess.DEVNULL)
+
+    def commit(self, message):
+        self.git("add", ".")
+        self.git("commit", "-m", message)
+
+    def detect(self, event="pull_request", before=None):
+        import os
+        output = self.root / "output"
+        environment = dict(os.environ, EVENT_NAME=event, REF_TYPE="branch",
+                           BASE_SHA=self.stale_base if before is None else before,
+                           GITHUB_OUTPUT=str(output))
+        subprocess.run(["bash", "-e", "-c", self.script], cwd=self.root,
+                       env=environment, check=True)
+        return output.read_text().strip()
+
+    def merge_candidate(self):
+        self.git("checkout", "base")
+        self.git("merge", "--no-ff", "candidate", "-m", "test merge")
+
+    def test_unrelated_pr_after_base_artifact_change(self):
+        (self.root / "README.md").write_text("unrelated")
+        self.commit("documentation")
+        self.merge_candidate()
+        self.assertEqual(self.detect(), "verify=false")
+
+    def test_restored_candidate_after_base_artifact_change(self):
+        self.artifact.write_text("original")
+        self.commit("restore candidate")
+        self.merge_candidate()
+        self.assertEqual(self.detect(), "verify=true")
+
+    def test_push_still_compares_before_commit(self):
+        before = self.git("rev-parse", "HEAD").strip()
+        self.artifact.write_text("release")
+        self.commit("new release")
+        self.assertEqual(self.detect(event="push", before=before), "verify=true")
+
+    def test_manual_run_always_verifies(self):
+        self.assertEqual(self.detect(event="workflow_dispatch", before=""), "verify=true")
 
 
 if __name__ == "__main__":
