@@ -17,7 +17,7 @@ Pod::Spec.new do |s|
   s.authors              = { 'Reepay' => 'contact@billwerk.com' }
   s.social_media_url     = 'https://www.linkedin.com/company/billwerkplus'
   s.platform             = :ios, '15.0'
-  s.source               = { :git => 'https://github.com/reepay/reepay-ios.gi', :tag => s.version.to_s }
+  s.source               = { :git => 'https://github.com/reepay/reepay-ios.git', :tag => s.version.to_s }
   s.frameworks           = 'Foundation', 'Combine', 'UIKit', 'WebKit'
   s.vendored_frameworks  = 'ReepayCheckoutSheet/ReepayCheckoutSheet.xcframework'
   s.requires_arc         = true

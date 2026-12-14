@@ -1,0 +1,46 @@
+name: Validate release packaging
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release manifests and binaries
+        run: python3 ci_scripts/validate_release.py
+      - name: Test release validation failures
+        run: python3 ci_scripts/test_validate_release.py
+      - name: Detect release candidates
+        id: candidate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            BASE_SHA=$(git rev-parse HEAD^1)
+          fi
+          if [[ "$EVENT_NAME" == workflow_dispatch || "$REF_TYPE" == tag || -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo 'verify=true' >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$BASE_SHA" HEAD -- ReepayCheckoutSheet/; then
+            echo 'verify=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'verify=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify release candidate integrity
+        if: steps.candidate.outputs.verify == 'true'
+        run: python3 ci_scripts/validate_release.py --verify-signatures
+      - name: Validate CocoaPods consumer
+        run: pod lib lint ReepayCheckoutSheet.podspec --allow-warnings
